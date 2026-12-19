@@ -11,12 +11,12 @@ every 10 minutes (configurable 1–120).
 
 ## Screenshots
 
-![NOTE4C board at One Oasis — 15:30 next bus, IN 32 MIN](docs/screenshot-note4c.jpg)
+![NOTE4C board at One Oasis — all three routes, next-bus banner](docs/screenshot-note4c.png)
 
-*Real device, 19 Dec 2026 (v1.0.0): yellow next-bus banner, highlighted
-next departure, specials footnote, status strip (IP / battery / last
-update / version). From v1.0.1 the board also serves pixel-exact
-captures: `http://<board-ip>/snapshot`.*
+*Real device, 19 Dec 2026 (v1.1.0, `/snapshot` capture): MACAU / TAIPA /
+COTAI columns with per-route departures, yellow overall next-bus banner
+with route name ("16:00 MACAU — IN 2 MIN — THEN 16:10 TAIPA"), specials
+footnote, status strip (IP / battery / last update / version).*
 
 ## Display layout
 
