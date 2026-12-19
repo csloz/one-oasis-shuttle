@@ -96,7 +96,7 @@ Serial console over USB (`/dev/ttyACM0`):
 
 ```
 shuttle-show                     print config
-shuttle-set <key> <value>        keys: ssid pass refresh url tz flip ap
+shuttle-set <key> <value>        keys: ssid pass refresh url tz flip ap autoup
 shuttle-save                     write NVS
 shuttle-now                      repaint immediately
 shuttle-reboot
@@ -109,6 +109,12 @@ shuttle-reboot
   + *Refresh display now*.
 - `http://<board-ip>/firmware` — lists GitHub releases; pick one →
   `esp_https_ota` → reboot. `GET /status` returns JSON.
+- **Auto-update (optional, v1.2.0+)** — Settings → *Auto-update* checkbox
+  (or console `shuttle-set autoup on` + `shuttle-save`). When enabled the
+  board checks GitHub **hourly** and installs any newer release by itself
+  (flashes, then reboots into it). Safety rails: skipped when the battery
+  is **below 20% and not charging**; **6-hour backoff** after a failed
+  OTA; manual updating always stays available. Off by default.
 - `http://<board-ip>/snapshot` — the current display as a PNG (400×300,
   2-bit palette; stored-deflate IDAT, no zlib dependency).
 - CI (`.github/workflows/build.yml`, espressif/idf:release-v6.1) builds on

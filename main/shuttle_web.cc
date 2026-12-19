@@ -97,6 +97,7 @@ std::vector<ReleaseInfo> g_releases;
 int64_t g_releases_at = -kReleaseCacheMs;
 bool g_releases_full = false;  // cache holds the full list, not just latest
 int64_t g_releases_fail_at = -60LL * 1000 * 1000;  // failure backoff anchor
+int64_t g_ota_fail_at = -6LL * 60 * 60 * 1000;  // OTA-failure backoff (ms)
 
 esp_err_t OnHttpData(esp_http_client_event_t* event) {
     if (event->event_id == HTTP_EVENT_ON_DATA && event->user_data) {
@@ -339,8 +340,12 @@ std::string PageHtml(bool saved) {
     std::string latest;
     if (UpdateAvailable(&latest)) {
         html += "<div class=warn><b>New firmware " + latest +
-                " available.</b> <a href=/firmware>Review &amp; install</a>"
-                "</div>";
+                " available.</b> <a href=/firmware>Review &amp; install</a>";
+        if (g_cfg->auto_update) {
+            html += " Auto-update is ON - it installs by itself within the "
+                    "hour.";
+        }
+        html += "</div>";
     }
     html += "<div class=card><h1>One Oasis Shuttle</h1>"
             "<table>"
@@ -390,6 +395,12 @@ std::string PageHtml(bool saved) {
     if (g_cfg->ap_force) html += " checked";
     html += "></label><label for=ap style=all:unset;cursor:pointer>Force "
             "setup AP on next boot (re-provision)</label></div>"
+            "<div class=chk><input type=checkbox id=autoup name=autoup "
+            "value=on";
+    if (g_cfg->auto_update) html += " checked";
+    html += "></label><label for=autoup style=all:unset;cursor:pointer>"
+            "Auto-update: install newer releases automatically (hourly "
+            "check; skipped on low battery)</label></div>"
             "<button type=submit>Save &amp; reboot</button>"
             "<p class=note>Wi-Fi SSID/password: blank keeps the stored "
             "value. The board restarts to apply settings.</p></form></div>";
@@ -456,6 +467,8 @@ esp_err_t HandlerSave(httpd_req_t* req) {
     }
     next.flip = FieldValue(body, "flip", &value) && value == "on" ? 1 : 0;
     next.ap_force = FieldValue(body, "ap", &value) && value == "on" ? 1 : 0;
+    next.auto_update =
+        FieldValue(body, "autoup", &value) && value == "on" ? 1 : 0;
 
     const esp_err_t err = ShuttleConfigSave(next);
     ESP_LOGI(kTag, "web save: err=%s refresh=%d tz=%d flip=%d ap=%d",
@@ -502,20 +515,22 @@ esp_err_t HandlerStatus(httpd_req_t* req) {
         std::snprintf(route_str, sizeof(route_str), "%s",
                       ScheduleRouteName(next.route_index));
     }
-    char body[512];
+    char body[576];
     std::snprintf(body, sizeof(body),
                   "{\"ip\":\"%s\",\"ap\":%s,\"time\":\"%02d:%02d\","
                   "\"battery_percent\":%d,\"charging\":%s,"
                   "\"next_bus\":\"%s\",\"next_bus_route\":\"%s\","
                   "\"next_in_min\":%d,"
                   "\"refresh_min\":%d,\"schedule\":\"%s\",\"remote\":%s,"
+                  "\"auto_update\":%s,"
                   "\"version\":\"" SHUTTLE_VERSION "\"}",
                   ip, ShuttleWifiApActive() ? "true" : "false", local.tm_hour,
                   local.tm_min, pwr.valid ? pwr.percent : -1,
                   pwr.charging ? "true" : "false", next_str, route_str,
                   next.found_today ? next.minutes_until : -1,
                   g_cfg->refresh_min, ScheduleEffective(),
-                  ScheduleRemoteActive() ? "true" : "false");
+                  ScheduleRemoteActive() ? "true" : "false",
+                  g_cfg->auto_update ? "true" : "false");
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
 }
@@ -600,7 +615,37 @@ void OtaTask(void* arg) {
     }
     ESP_LOGE(kTag, "OTA failed: %s - still running old firmware",
              esp_err_to_name(err));
+    g_ota_fail_at = esp_timer_get_time() / 1000;  // back off auto-update
     vTaskDelete(nullptr);
+}
+
+// Validate the tag against the release list and start OtaTask for it.
+// ESP_ERR_NOT_FOUND when the release is unknown or unreachable.
+esp_err_t StartOtaForTag(const std::string& tag) {
+    bool found = false;
+    if (RefreshReleases(false) == ESP_OK) {
+        for (const ReleaseInfo& r : g_releases) {
+            if (r.tag == tag) {
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    std::string url =
+        std::string(kAssetUrlBase) + "/" + tag + "/" + kAssetName;
+    auto* heap_url = static_cast<char*>(malloc(url.size() + 1));
+    if (heap_url == nullptr) {
+        return ESP_ERR_NO_MEM;
+    }
+    std::memcpy(heap_url, url.c_str(), url.size() + 1);
+    if (xTaskCreate(OtaTask, "ota", 16384, heap_url, 5, nullptr) != pdPASS) {
+        free(heap_url);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }
 
 esp_err_t HandlerUpdate(httpd_req_t* req) {
@@ -627,29 +672,16 @@ esp_err_t HandlerUpdate(httpd_req_t* req) {
             return ESP_OK;
         }
     }
-    // Confirm the release actually exists and has our asset.
-    bool found = false;
-    if (RefreshReleases(false) == ESP_OK) {
-        for (const ReleaseInfo& r : g_releases) {
-            if (r.tag == tag) {
-                found = true;
-                break;
-            }
-        }
-    }
-    if (!found) {
+    // Confirm the release exists, then start the OTA task.
+    const esp_err_t start_err = StartOtaForTag(tag);
+    if (start_err == ESP_ERR_NOT_FOUND) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "unknown release");
         return ESP_OK;
     }
-
-    std::string url =
-        std::string(kAssetUrlBase) + "/" + tag + "/" + kAssetName;
-    auto* heap_url = static_cast<char*>(malloc(url.size() + 1));
-    if (heap_url == nullptr) {
+    if (start_err != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "oom");
         return ESP_OK;
     }
-    std::memcpy(heap_url, url.c_str(), url.size() + 1);
 
     std::string html = PageCss();
     html += "<div class=card><h1>Updating&hellip;</h1>"
@@ -659,16 +691,47 @@ esp_err_t HandlerUpdate(httpd_req_t* req) {
             "runs; the board reboots into the new firmware when finished "
             "(about 1&ndash;2 minutes).</p></div></div></body></html>";
     httpd_resp_set_type(req, "text/html");
-    const esp_err_t send_err = httpd_resp_send(
-        req, html.c_str(), static_cast<ssize_t>(html.size()));
-    if (send_err == ESP_OK &&
-        xTaskCreate(OtaTask, "ota", 16384, heap_url, 5, nullptr) != pdPASS) {
-        free(heap_url);
-    }
-    return send_err;
+    return httpd_resp_send(req, html.c_str(),
+                           static_cast<ssize_t>(html.size()));
 }
 
 }  // namespace
+
+// ---------- Auto-update (external linkage; declared in shuttle_web.h) ----------
+
+bool ShuttleAutoUpdateTick() {
+    constexpr int64_t kIntervalMs = 60LL * 60 * 1000;  // hourly check
+    static int64_t last_check = -kIntervalMs;          // check on first tick
+    const int64_t now = esp_timer_get_time() / 1000;
+    if (now - last_check < kIntervalMs) {
+        return false;
+    }
+    last_check = now;
+    if (now - g_ota_fail_at < 6LL * 60 * 60 * 1000) {
+        ESP_LOGI(kTag, "auto-update: backing off after a failed OTA");
+        return false;
+    }
+    // Flashing on a dying battery is the one real bricking risk.
+    ShuttlePowerState pwr;
+    ShuttlePowerRead(&pwr);
+    if (pwr.valid && !pwr.charging && pwr.percent < 20) {
+        ESP_LOGW(kTag, "auto-update: battery %u%% low - skipping",
+                 pwr.percent);
+        return false;
+    }
+    std::string latest;
+    if (!UpdateAvailable(&latest)) {
+        return false;
+    }
+    ESP_LOGI(kTag, "auto-update: %s is newer - installing", latest.c_str());
+    const esp_err_t err = StartOtaForTag(latest);
+    if (err != ESP_OK) {
+        ESP_LOGE(kTag, "auto-update: start failed (%s)",
+                 esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
 
 void ShuttleWebStart(ShuttleConfig* config, ShuttleWebHooks hooks) {
     g_cfg = config;

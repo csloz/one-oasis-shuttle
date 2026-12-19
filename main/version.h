@@ -2,4 +2,4 @@
 // "1.0.0") so the web updater's version compare and "running" badge work.
 #pragma once
 
-#define SHUTTLE_VERSION "1.1.0"
+#define SHUTTLE_VERSION "1.2.0"

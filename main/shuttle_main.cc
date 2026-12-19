@@ -205,6 +205,9 @@ extern "C" void app_main() {
         if (g_last_status[0] != '\0') {
             g_last_status[0] = '\0';  // wifi is back; next outage repaints
         }
+        if (g_config.auto_update && ShuttleAutoUpdateTick()) {
+            continue;  // OTA started; the board reboots into the new firmware
+        }
         UpdateOnce();
     }
 }

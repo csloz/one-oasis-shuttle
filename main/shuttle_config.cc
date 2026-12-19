@@ -53,6 +53,7 @@ int CmdShow(int, char**) {
     printf("tz       UTC%+d\n", c.tz_offset_h);
     printf("flip     %s\n", c.flip ? "on" : "off");
     printf("ap       %s\n", c.ap_force ? "force on boot" : "auto (no creds)");
+    printf("auto-upd %s\n", c.auto_update ? "on" : "off");
     return 0;
 }
 
@@ -81,8 +82,12 @@ int CmdSet(int argc, char** argv) {
     } else if (strcmp(key, "ap") == 0) {
         c.ap_force =
             (strcmp(value, "on") == 0 || strcmp(value, "1") == 0) ? 1 : 0;
+    } else if (strcmp(key, "autoup") == 0) {
+        c.auto_update =
+            (strcmp(value, "on") == 0 || strcmp(value, "1") == 0) ? 1 : 0;
     } else {
-        printf("unknown key '%s' (ssid pass refresh url tz flip ap)\n", key);
+        printf("unknown key '%s' (ssid pass refresh url tz flip ap autoup)\n",
+               key);
         return 1;
     }
     printf("set %s; run 'shuttle-save' then 'shuttle-reboot'\n", key);
@@ -145,6 +150,10 @@ esp_err_t ShuttleConfigLoad(ShuttleConfig* out) {
     if (nvs_get_u8(handle, "ap", &ap) == ESP_OK) {
         out->ap_force = ap ? 1 : 0;
     }
+    uint8_t autoup = 0;
+    if (nvs_get_u8(handle, "autoup", &autoup) == ESP_OK) {
+        out->auto_update = autoup ? 1 : 0;
+    }
     nvs_close(handle);
     return ESP_OK;
 }
@@ -164,6 +173,7 @@ esp_err_t ShuttleConfigSave(const ShuttleConfig& config) {
                static_cast<int8_t>(ClampTz(config.tz_offset_h)));
     nvs_set_u8(handle, "flip", config.flip ? 1 : 0);
     nvs_set_u8(handle, "ap", config.ap_force ? 1 : 0);
+    nvs_set_u8(handle, "autoup", config.auto_update ? 1 : 0);
     err = nvs_commit(handle);
     nvs_close(handle);
     return err;
@@ -186,7 +196,7 @@ void ShuttleConfigRegisterConsole(ShuttleConfig* config,
         return;
     }
     g_set_args.key = arg_str1(nullptr, nullptr, "<key>",
-                              "ssid|pass|refresh|url|tz|flip|ap");
+                              "ssid|pass|refresh|url|tz|flip|ap|autoup");
     g_set_args.value = arg_str0(nullptr, nullptr, "<value>", "new value");
     g_set_args.end = arg_end(2);
 

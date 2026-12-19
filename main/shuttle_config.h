@@ -12,6 +12,7 @@ struct ShuttleConfig {
     int tz_offset_h = 8;          // local UTC offset in hours (Macau = 8)
     int flip = 0;                 // 1 = display rotated 180 degrees
     int ap_force = 0;             // 1 = force setup AP on next boot
+    int auto_update = 0;          // 1 = auto-install newer GitHub releases
 };
 
 esp_err_t ShuttleConfigLoad(ShuttleConfig* out);
