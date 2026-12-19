@@ -7,6 +7,8 @@
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 namespace {
 
@@ -24,6 +26,39 @@ adc_cali_handle_t g_cali = nullptr;
 bool g_inited = false;
 
 }  // namespace
+
+void ShuttlePowerLatchOn() {
+    // Reference board (youn-ink zectrix-s3-epaper-4.2): VBAT_PWR_PIN 17 is
+    // the pack-rail latch, driven high + gpio_hold; GPIO18 reads the rail
+    // back. The bounded wait keeps a board revision without the readback
+    // from hanging boot.
+    gpio_config_t cfg = {};
+    cfg.intr_type = GPIO_INTR_DISABLE;
+    cfg.mode = GPIO_MODE_OUTPUT;
+    cfg.pin_bit_mask = (1ULL << GPIO_NUM_17);
+    cfg.pull_up_en = GPIO_PULLUP_ENABLE;
+    cfg.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    gpio_config(&cfg);
+    gpio_hold_dis(GPIO_NUM_17);
+    gpio_set_level(GPIO_NUM_17, 1);
+    gpio_hold_en(GPIO_NUM_17);
+
+    gpio_config_t rd = {};
+    rd.mode = GPIO_MODE_INPUT;
+    rd.pin_bit_mask = (1ULL << GPIO_NUM_18);
+    gpio_config(&rd);
+    for (int i = 0; i < 100; i++) {
+        if (gpio_get_level(GPIO_NUM_18) != 0) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (gpio_get_level(GPIO_NUM_18) == 0) {
+        ESP_LOGW(kTag, "VBAT rail readback (GPIO18) low after latch");
+    } else {
+        ESP_LOGI(kTag, "VBAT latch on (GPIO17 held high)");
+    }
+}
 
 void ShuttlePowerInit() {
     gpio_config_t cfg = {};

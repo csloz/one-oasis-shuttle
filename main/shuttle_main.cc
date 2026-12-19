@@ -115,6 +115,7 @@ void PaintStatus(const char* status) {
 
 extern "C" void app_main() {
     ESP_LOGI(kTag, "one-oasis-shuttle %s (NOTE4C 4-color)", SHUTTLE_VERSION);
+    ShuttlePowerLatchOn();  // battery rail first; everything else follows
 
     ESP_ERROR_CHECK(nvs_flash_init());
     ESP_ERROR_CHECK(ShuttleConfigLoad(&g_config));

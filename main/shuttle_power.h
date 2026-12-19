@@ -16,5 +16,11 @@ struct ShuttlePowerState {
 // and the charge status inputs (GPIO2 detect active-low, GPIO1 full).
 void ShuttlePowerInit();
 
+// NOTE4C battery power latch: GPIO17 drives the pack rail (held high via
+// gpio_hold so the level survives sleep), GPIO18 reads the rail back on the
+// reference board. Call once, as early as possible — without the latch the
+// board may not stay powered once USB is removed.
+void ShuttlePowerLatchOn();
+
 // Read battery state. Returns false when the ADC is unavailable or reads 0.
 bool ShuttlePowerRead(ShuttlePowerState* out);
