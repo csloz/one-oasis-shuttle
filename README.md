@@ -8,6 +8,15 @@ Shows the full departure timetable from One Oasis with a **next-bus
 banner** (time + countdown + the service after it), live clock, battery and
 network status. Repaints every 10 minutes (configurable 1–120).
 
+## Screenshots
+
+![NOTE4C board at One Oasis — 15:30 next bus, IN 32 MIN](docs/screenshot-note4c.jpg)
+
+*Real device, 19 Dec 2026 (v1.0.0): yellow next-bus banner, highlighted
+next departure, specials footnote, status strip (IP / battery / last
+update / version). From v1.0.1 the board also serves pixel-exact
+captures: `http://<board-ip>/snapshot`.*
+
 ## Display layout
 
 - **Yellow banner** — `NEXT FROM ONE OASIS`, the next departure big,
