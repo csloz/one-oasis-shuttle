@@ -1,0 +1,47 @@
+One Oasis Shuttle — NOTE4C flash kit (v1.0.0)
+==============================================
+Board: ZECTRIX NOTE4C (ESP32-S3 N16R8, 400x300 4-color BWRY e-paper).
+NOTE: this firmware is NOT compatible with the B&W NOTE4 — different panel init.
+
+FLASH (Windows admin shell + WSL)
+1. Attach USB passthrough:
+     usbipd list                                  -> note the BUSID of the
+                                                     device with VID:PID 303a:1001
+     usbipd attach --wsl --busid <BUSID>
+   (After a Windows reboot you must re-attach.)
+
+2. Flash from WSL, in this folder:
+     esptool --chip esp32s3 -b 460800 \
+       --before default-reset --after hard-reset write-flash \
+       --flash-mode dio --flash-size 16MB --flash-freq 80m \
+       0x0      bootloader.bin \
+       0x8000   partition-table.bin \
+       0x10000  ota_data_initial.bin \
+       0x20000  one_oasis_shuttle.bin
+
+   (If "esptool" is not on PATH, use the ESP-IDF venv interpreter:
+     ~/.espressif/python_env/idf6.1_py3.12_env/bin/python -m esptool ...)
+
+   Or from the firmware source tree (~/one-oasis-shuttle):
+     env -u PYTHONPATH -u PYTHONHOME bash -c \
+       'source idf-env.sh && idf.py -p /dev/ttyACM0 flash'
+
+FIRST BOOT / PROVISIONING
+3. The board shows a SETUP MODE screen and raises Wi-Fi AP
+     "OneOasis-Shuttle"   password: oasis1234
+   Join it from your phone/laptop and open http://192.168.4.1
+   Set your home Wi-Fi SSID + password -> Save & reboot.
+
+4. After reboot the board joins Wi-Fi, syncs time (SNTP) and paints the
+   shuttle board: next-bus banner + full timetable, repainting every
+   10 minutes. Find its IP on your router (or check the serial log).
+
+LATER UPDATES
+- OTA: open http://<board-ip>/firmware, pick a GitHub release, flash.
+- Or repeat step 2 with a newer kit from the GitHub releases page
+  (github.com/csloz/one-oasis-shuttle).
+
+SERIAL CONSOLE (USB, /dev/ttyACM0)
+  shuttle-show | shuttle-set <key> <value> | shuttle-save | shuttle-now
+  shuttle-reboot
+  keys: ssid pass refresh url tz flip ap
