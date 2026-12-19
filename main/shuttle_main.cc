@@ -136,8 +136,10 @@ extern "C" void app_main() {
     ShuttlePowerInit();
     ScheduleLoadEmbedded();
 
-    ShuttleRenderSplash("ONE OASIS SHUTTLE", "starting...", "");
-    ShuttleDisplayPaint();
+    // No boot splash: every 4-colour paint costs ~15 s, so the board goes
+    // straight from power-on to the departures board (one refresh instead
+    // of two). SETUP MODE below is the only splash left — it is the only
+    // way to learn the provisioning AP credentials.
 
     ShuttleWebHooks web_hooks = {};
     web_hooks.refresh_now = NotifyRefresh;
@@ -168,10 +170,10 @@ extern "C" void app_main() {
         ShuttleWifiStart(g_config.ssid, g_config.password, 30000);
     ShuttleWebStart(&g_config, web_hooks);
     if (wifi != ESP_OK) {
+        // No splash here either: the board's status strip shows the
+        // offline state on the first paint, and the loop keeps retrying.
         ESP_LOGW(kTag, "wifi connect failed (%s); retrying in background",
                  esp_err_to_name(wifi));
-        ShuttleRenderSplash("WIFI ERROR", g_config.ssid, "retrying...");
-        ShuttleDisplayPaint();
     } else {
         SntpInit();
         // Sync often completes AFTER this window; the first paint may show

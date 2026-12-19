@@ -364,3 +364,10 @@ void ShuttleRenderSplash(const char* line1, const char* line2,
     }
     c.TextCentered(270, "v" SHUTTLE_VERSION, 1, S_BLACK);
 }
+
+const uint8_t* ShuttleDisplayCanvas() {
+    if (g_canvas == nullptr || !g_canvas->valid()) {
+        return nullptr;
+    }
+    return g_canvas->data();
+}

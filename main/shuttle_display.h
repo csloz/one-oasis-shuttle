@@ -73,3 +73,9 @@ esp_err_t ShuttleDisplayPaint();
 // Boot/status screens.
 void ShuttleRenderSplash(const char* line1, const char* line2,
                          const char* line3);
+
+// Current canvas contents for the web /snapshot endpoint (2 bpp DTM1
+// layout, kStride bytes per row). nullptr until the first render. No
+// locking: a snapshot taken mid-repaint may tear — fine for a status
+// image.
+const uint8_t* ShuttleDisplayCanvas();

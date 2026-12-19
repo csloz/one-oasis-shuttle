@@ -20,7 +20,9 @@ network status. Repaints every 10 minutes (configurable 1–120).
   update time, firmware version.
 
 A 4-colour full refresh takes ~15 s and ends in deep sleep (image
-retained); the board sleeps between repaints.
+retained); the board sleeps between repaints. It boots **straight into
+the departures board** — no splash screens, so the panel shows useful
+information after a single refresh.
 
 ## Timetable data
 
@@ -77,6 +79,8 @@ shuttle-reboot
   + *Refresh display now*.
 - `http://<board-ip>/firmware` — lists GitHub releases; pick one →
   `esp_https_ota` → reboot. `GET /status` returns JSON.
+- `http://<board-ip>/snapshot` — the current display as a PNG (400×300,
+  2-bit palette; stored-deflate IDAT, no zlib dependency).
 - CI (`.github/workflows/build.yml`, espressif/idf:release-v6.1) builds on
   push to `main` and auto-publishes a release containing
   `one_oasis_shuttle.bin` on `v*` tags. Keep `main/version.h` equal to the

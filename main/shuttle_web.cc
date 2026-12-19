@@ -21,6 +21,7 @@
 #include "shuttle_power.h"
 #include "shuttle_schedule.h"
 #include "shuttle_wifi.h"
+#include "snapshot.h"
 #include "version.h"
 
 namespace {
@@ -691,5 +692,6 @@ void ShuttleWebStart(ShuttleConfig* config, ShuttleWebHooks hooks) {
     httpd_register_uri_handler(server, &status_uri);
     httpd_register_uri_handler(server, &firmware_uri);
     httpd_register_uri_handler(server, &update_uri);
+    ShuttleSnapshotRegister(server);
     ESP_LOGI(kTag, "web portal ready on port 80");
 }
