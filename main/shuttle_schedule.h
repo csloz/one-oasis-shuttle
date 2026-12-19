@@ -67,5 +67,12 @@ void ScheduleComputeNext(const struct tm* now, ScheduleNext* out);
 void ScheduleComputeUpcoming(int route_index, const struct tm* now,
                              ShuttleDeparture* out, int max, int* count);
 
+// One route's departures on the day `days_ahead` (1..7) days after `now`'s
+// weekday (day-mask filtered, sorted, capped at max; no time filter — the
+// whole service day). Feeds the night board's columns. *count = entries.
+void ScheduleComputeDayAhead(int route_index, const struct tm* now,
+                             int days_ahead, ShuttleDeparture* out, int max,
+                             int* count);
+
 // "07:15" style formatting of a minute-of-day value.
 void ScheduleMinuteString(int minute, char* out, size_t cap);

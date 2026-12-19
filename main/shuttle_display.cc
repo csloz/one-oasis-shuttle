@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -57,6 +58,13 @@ int FitScale(const char* s, int max_scale, int max_w) {
         sc--;
     }
     return sc;
+}
+
+// Night mode: nothing left today and the next service is a future day —
+// the board shows that day's schedule, then deep-sleeps until its first bus
+// (see NightSleepIfDue in shuttle_main.cc).
+bool NightMode(const BoardState& st) {
+    return !st.next.found_today && st.next.found_future;
 }
 
 void RenderBanner(const BoardState& st) {
@@ -126,8 +134,17 @@ void RenderHeader(const BoardState& st) {
     c.Text(8, kHeaderY + 4, "ALL ROUTES FROM ONE OASIS", 1, S_WHITE);
     if (st.time_valid) {
         char right[40];
-        std::snprintf(right, sizeof(right), "%s %s", st.time_str,
-                      st.date_str);
+        if (NightMode(st)) {
+            // Night board: the columns show the next service day — label
+            // the header with that day instead of the stale clock.
+            struct tm future = st.now;
+            future.tm_mday += st.next.days_ahead;
+            mktime(&future);
+            std::strftime(right, sizeof(right), "%a %d %b", &future);
+        } else {
+            std::snprintf(right, sizeof(right), "%s %s", st.time_str,
+                          st.date_str);
+        }
         c.TextRight(392, kHeaderY + 4, right, 1, S_WHITE);
     } else {
         c.TextRight(392, kHeaderY + 4, "NO TIME SYNC", 1, S_YELLOW);
@@ -142,16 +159,23 @@ void RenderGrid(const BoardState& st) {
                  kGridCols);
     }
     const int shown = std::min(routes, kGridCols);
+    const bool night = NightMode(st);
     for (int r = 0; r < shown; r++) {
         const int x = kColX[r];
         // Route-name header: yellow bar, black text.
         c.FillRect(x - 4, kGridY - 2, kColW, kRowH - 1, S_YELLOW);
         c.Text(x, kGridY, ScheduleRouteName(r), 1, S_BLACK);
 
-        // This route's remaining departures today (up to kGridMaxRows).
+        // Remaining departures today — or, at night, the next service
+        // day's runs (the board sleeps until its first bus).
         ShuttleDeparture ups[kGridMaxRows];
         int n = 0;
-        ScheduleComputeUpcoming(r, &st.now, ups, kGridMaxRows, &n);
+        if (night) {
+            ScheduleComputeDayAhead(r, &st.now, st.next.days_ahead, ups,
+                                    kGridMaxRows, &n);
+        } else {
+            ScheduleComputeUpcoming(r, &st.now, ups, kGridMaxRows, &n);
+        }
         for (int i = 0; i < n; i++) {
             const int y = kGridY + (i + 1) * kRowH;
             const ShuttleDeparture& d = ups[i];
@@ -159,12 +183,15 @@ void RenderGrid(const BoardState& st) {
             char time_str[12];
             ScheduleMinuteString(d.minute, time_str, sizeof(time_str));
 
-            // Highlight the overall next bus. Match by minute: the
-            // upcoming list skips runs that already left, so indices
-            // differ from the full-day schedule.
-            const bool hl = st.next.found_today &&
-                            r == st.next.route_index &&
-                            d.minute == st.next.minute;
+            // Highlight the overall next bus (by night, the future first
+            // bus). Match by minute: the upcoming list skips runs that
+            // already left, so indices differ from the full-day schedule.
+            const bool hl =
+                night
+                    ? (r == st.next.future_route_index &&
+                       d.minute == st.next.future_minute)
+                    : (st.next.found_today && r == st.next.route_index &&
+                       d.minute == st.next.minute);
             if (hl) {
                 c.FillRect(x - 4, y - 2, kColW, kRowH - 1, S_YELLOW);
             }
@@ -180,7 +207,8 @@ void RenderGrid(const BoardState& st) {
             }
         }
         if (n == 0) {
-            c.Text(x, kGridY + kRowH, "NO MORE TODAY", 1, S_BLACK);
+            c.Text(x, kGridY + kRowH,
+                   night ? "NO SERVICE" : "NO MORE TODAY", 1, S_BLACK);
         }
     }
 }

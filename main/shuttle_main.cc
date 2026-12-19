@@ -3,7 +3,8 @@
 // NOTE4C 4-color board: paints all three shuttle timetables (Macau /
 // Taipa / Cotai) with an overall next-bus banner, repaints every
 // refresh_min (default 10) with the current time, SNTP clock, Wi-Fi STA +
-// setup AP, web portal, GitHub-release OTA.
+// setup AP, web portal, GitHub-release OTA. After the last evening bus it
+// paints the next service day and deep-sleeps until its first bus.
 
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 
 #include "esp_log.h"
 #include "esp_sntp.h"
+#include "esp_sleep.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -113,6 +115,44 @@ void PaintStatus(const char* status) {
     ShuttleDisplayPaint();
 }
 
+// Night mode: after the last evening bus the board has painted the next
+// service day's schedule; deep-sleep until ~20 min before its first bus
+// instead of waking every refresh_min all night. Returns false (keep the
+// normal cycle) when it is not night, Wi-Fi or the clock is not ready, or
+// no future service is known. esp_deep_sleep does not return.
+constexpr int kNightWakeMarginSec = 20 * 60;    // wake before the first bus
+constexpr int64_t kNightSleepMinSec = 30 * 60;  // clock-skew safety clamps
+constexpr int64_t kNightSleepMaxSec = 14 * 3600;
+
+bool NightSleepIfDue() {
+    if (!ShuttleWifiConnected() || !TimeValid()) {
+        return false;
+    }
+    BoardState st;
+    FillBoard(&st);
+    if (st.next.found_today || !st.next.found_future) {
+        return false;  // still service today — or nothing known at all
+    }
+    // First bus of the next service day, minus the wake margin.
+    struct tm target = st.now;
+    target.tm_mday += st.next.days_ahead;
+    target.tm_hour = st.next.future_minute / 60;
+    target.tm_min = st.next.future_minute % 60;
+    target.tm_sec = 0;
+    const time_t wake = mktime(&target) - kNightWakeMarginSec;
+    int64_t sleep_s = static_cast<int64_t>(wake) -
+                      static_cast<int64_t>(time(nullptr));
+    if (sleep_s < kNightSleepMinSec) sleep_s = kNightSleepMinSec;
+    if (sleep_s > kNightSleepMaxSec) sleep_s = kNightSleepMaxSec;
+    char first_str[8];
+    ScheduleMinuteString(st.next.future_minute, first_str, sizeof(first_str));
+    ESP_LOGI(kTag, "night mode: %.1f h sleep, first bus %s %s",
+             sleep_s / 3600.0, first_str,
+             ScheduleRouteName(st.next.future_route_index));
+    esp_deep_sleep(sleep_s * 1000000LL);  // does not return
+    return true;                          // unreachable; quiets compilers
+}
+
 }  // namespace
 
 extern "C" void app_main() {
@@ -192,6 +232,9 @@ extern "C" void app_main() {
 
     UpdateOnce();
     for (;;) {
+        if (NightSleepIfDue()) {
+            continue;  // deep sleep was rejected; re-evaluate next cycle
+        }
         const TickType_t wait = ShuttleWifiConnected()
             ? pdMS_TO_TICKS(g_config.refresh_min * 60 * 1000)
             : pdMS_TO_TICKS(30000);  // retry cadence while offline

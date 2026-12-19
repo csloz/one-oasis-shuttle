@@ -316,6 +316,26 @@ void ScheduleComputeUpcoming(int route_index, const struct tm* now,
     if (count != nullptr) *count = n;
 }
 
+void ScheduleComputeDayAhead(int route_index, const struct tm* now,
+                             int days_ahead, ShuttleDeparture* out, int max,
+                             int* count) {
+    if (count != nullptr) *count = 0;
+    if (now == nullptr || out == nullptr || max <= 0) return;
+    if (route_index < 0 || route_index >= g_route_count) return;
+    if (days_ahead < 1 || days_ahead > 7) return;
+    const ActiveRoute& r = g_routes[route_index];
+    const int today_bit = (now->tm_wday + 6) % 7;
+    const uint8_t mask =
+        static_cast<uint8_t>(1u << ((today_bit + days_ahead) % 7));
+    int n = 0;
+    for (int i = 0; i < r.count && n < max; i++) {
+        const ShuttleDeparture& d = r.deps[i];
+        if (!(d.days & mask)) continue;
+        out[n++] = d;  // deps are sorted: output stays chronological
+    }
+    if (count != nullptr) *count = n;
+}
+
 void ScheduleMinuteString(int minute, char* out, size_t cap) {
     if (out == nullptr || cap == 0) return;
     if (minute < 0) {

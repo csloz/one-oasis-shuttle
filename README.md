@@ -36,7 +36,8 @@ footnote, status strip (IP / battery / last update / version).*
 - **Three columns** — MACAU / TAIPA / COTAI, each with a yellow route-name
   header and that route's **remaining departures today** (up to 8, with
   service codes MS-x / CS-x); the overall next bus is highlighted yellow.
-  A route with nothing left shows `NO MORE TODAY`.
+  A route with nothing left shows `NO MORE TODAY` — after the last evening
+  bus all columns switch to the next service day (Night mode below).
 - **Red footnote** — Macau one-way specials warning; status strip: IP,
   battery %, last update time, firmware version.
 
@@ -44,6 +45,18 @@ A 4-colour full refresh takes ~15 s and ends in deep sleep (image
 retained); the board sleeps between repaints. It boots **straight into
 the departures board** — no splash screens, so the panel shows useful
 information after a single refresh.
+
+### Night mode (v1.3.0)
+
+After the last evening bus the board paints **the next service day's
+schedule** — banner "FIRST 07:15 MACAU TOMORROW", columns switch to that
+day's runs (first bus highlighted yellow), header date shows the service
+day — then **deep-sleeps until ~20 min before the first bus**. No
+overnight refresh cycles; near-zero power draw. The wake margin puts a
+live countdown on the board before the first departure. While asleep the
+web portal / OTA / `/snapshot` are unavailable (the board wakes in the
+morning). Safety: sleep clamped to 30 min–14 h; skipped when the clock
+is unsynced or Wi-Fi is down (the normal cycle resumes).
 
 ## Timetable data
 
