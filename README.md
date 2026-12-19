@@ -11,12 +11,19 @@ every 10 minutes (configurable 1–120).
 
 ## Screenshots
 
-![NOTE4C board at One Oasis — all three routes, next-bus banner](docs/screenshot-note4c.png)
+<table>
+<tr>
+<td><img src="docs/photo-device-note4c.jpg" width="260"></td>
+<td><img src="docs/screenshot-note4c.png" width="340"></td>
+</tr>
+</table>
 
-*Real device, 19 Dec 2026 (v1.2.0, `/snapshot` capture): MACAU / TAIPA /
-COTAI columns with per-route departures, yellow overall next-bus banner
-with route name ("16:30 COTAI — IN 17 MIN — THEN 16:40 COTAI"), specials
-footnote, status strip (IP / battery / last update / version).*
+*Left: the physical NOTE4C unit — white case, 400×300 BWRY e-paper, on
+the desk by the window (shot during the v1.0.0 days). Right: pixel-exact
+`/snapshot` capture, 19 Dec 2026 (v1.2.0): MACAU / TAIPA / COTAI columns
+with per-route departures, yellow overall next-bus banner with route name
+("16:30 COTAI — IN 17 MIN — THEN 16:40 COTAI"), specials footnote, status
+strip (IP / battery / last update / version).*
 
 ## Display layout
 
