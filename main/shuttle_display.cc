@@ -18,12 +18,12 @@ constexpr const char* kTag = "shuttle.disp";
 constexpr int kBannerH = 60;     // yellow/black/red hero band
 constexpr int kHeaderY = 60;     // black route strip
 constexpr int kHeaderH = 24;
-constexpr int kGridY = 88;       // timetable grid top
+constexpr int kGridY = 88;       // timetable grid top (route-name header row)
 constexpr int kRowH = 19;        // per-row cell pitch
-constexpr int kGridCols = 3;
+constexpr int kGridCols = 3;     // one column per route (panel shows 3)
 constexpr int kColX[kGridCols] = {10, 142, 274};
 constexpr int kColW = 124;
-constexpr int kGridMaxRows = 9;  // 27 departures max on the panel
+constexpr int kGridMaxRows = 8;  // departure rows under each route header
 constexpr int kFootnoteY = 262;
 constexpr int kDividerY = 278;
 constexpr int kStatusY = 281;
@@ -74,9 +74,12 @@ void RenderBanner(const BoardState& st) {
     c.FillRect(0, 0, ColorCanvas::kWidth, kBannerH, S_YELLOW);
     if (ok) {
         c.Text(10, 6, "NEXT FROM ONE OASIS", 1, S_BLACK);
-        char big[12];
-        ScheduleMinuteString(st.next.minute, big, sizeof(big));
-        c.Text(10, 24, big, 2, S_BLACK);
+        char time_str[12];
+        ScheduleMinuteString(st.next.minute, time_str, sizeof(time_str));
+        char big[24];
+        std::snprintf(big, sizeof(big), "%s %s", time_str,
+                      ScheduleRouteName(st.next.route_index));
+        c.Text(10, 24, big, FitScale(big, 2, 240), S_BLACK);
 
         char right[40];
         if (st.next.minutes_until <= 0) {
@@ -92,8 +95,10 @@ void RenderBanner(const BoardState& st) {
             char then_str[12];
             ScheduleMinuteString(st.next.then_minute, then_str,
                                  sizeof(then_str));
-            char then_line[32];
-            std::snprintf(then_line, sizeof(then_line), "THEN %s", then_str);
+            char then_line[40];
+            std::snprintf(then_line, sizeof(then_line), "THEN %s %s",
+                          then_str,
+                          ScheduleRouteName(st.next.then_route_index));
             c.TextRight(392, 44, then_line, 1, S_BLACK);
         }
     } else {
@@ -102,12 +107,14 @@ void RenderBanner(const BoardState& st) {
         char first_str[12];
         ScheduleMinuteString(st.next.future_minute, first_str,
                              sizeof(first_str));
-        char line[48];
+        char line[56];
+        const char* rname = ScheduleRouteName(st.next.future_route_index);
         if (st.next.days_ahead == 1) {
-            std::snprintf(line, sizeof(line), "FIRST %s TOMORROW", first_str);
+            std::snprintf(line, sizeof(line), "FIRST %s %s TOMORROW",
+                          first_str, rname);
         } else {
-            std::snprintf(line, sizeof(line), "FIRST %s IN %d DAYS",
-                          first_str, st.next.days_ahead);
+            std::snprintf(line, sizeof(line), "FIRST %s %s IN %d DAYS",
+                          first_str, rname, st.next.days_ahead);
         }
         c.Text(10, 24, line, FitScale(line, 2, 380), S_BLACK);
     }
@@ -116,7 +123,7 @@ void RenderBanner(const BoardState& st) {
 void RenderHeader(const BoardState& st) {
     ColorCanvas& c = *g_canvas;
     c.FillRect(0, kHeaderY, ColorCanvas::kWidth, kHeaderH, S_BLACK);
-    c.Text(8, kHeaderY + 4, "ONE OASIS > MACAU  M1/M2", 1, S_WHITE);
+    c.Text(8, kHeaderY + 4, "ALL ROUTES FROM ONE OASIS", 1, S_WHITE);
     if (st.time_valid) {
         char right[40];
         std::snprintf(right, sizeof(right), "%s %s", st.time_str,
@@ -129,35 +136,51 @@ void RenderHeader(const BoardState& st) {
 
 void RenderGrid(const BoardState& st) {
     ColorCanvas& c = *g_canvas;
-    int count = 0;
-    const ShuttleDeparture* deps = ScheduleAll(&count);
-    if (count > kGridCols * kGridMaxRows) {
-        ESP_LOGW(kTag, "schedule has %d departures; panel shows %d", count,
-                 kGridCols * kGridMaxRows);
-        count = kGridCols * kGridMaxRows;
+    const int routes = ScheduleRouteCount();
+    if (routes > kGridCols) {
+        ESP_LOGW(kTag, "%d routes loaded; panel shows %d columns", routes,
+                 kGridCols);
     }
-    for (int i = 0; i < count; i++) {
-        const int col = i % kGridCols;
-        const int row = i / kGridCols;
-        const int x = kColX[col];
-        const int y = kGridY + row * kRowH;
-        const ShuttleDeparture& d = deps[i];
+    const int shown = std::min(routes, kGridCols);
+    for (int r = 0; r < shown; r++) {
+        const int x = kColX[r];
+        // Route-name header: yellow bar, black text.
+        c.FillRect(x - 4, kGridY - 2, kColW, kRowH - 1, S_YELLOW);
+        c.Text(x, kGridY, ScheduleRouteName(r), 1, S_BLACK);
 
-        char time_str[12];
-        ScheduleMinuteString(d.minute, time_str, sizeof(time_str));
+        // This route's remaining departures today (up to kGridMaxRows).
+        ShuttleDeparture ups[kGridMaxRows];
+        int n = 0;
+        ScheduleComputeUpcoming(r, &st.now, ups, kGridMaxRows, &n);
+        for (int i = 0; i < n; i++) {
+            const int y = kGridY + (i + 1) * kRowH;
+            const ShuttleDeparture& d = ups[i];
 
-        if (st.next.found_today && st.next.index == i) {
-            c.FillRect(x - 4, y - 2, kColW, kRowH - 1, S_YELLOW);
+            char time_str[12];
+            ScheduleMinuteString(d.minute, time_str, sizeof(time_str));
+
+            // Highlight the overall next bus. Match by minute: the
+            // upcoming list skips runs that already left, so indices
+            // differ from the full-day schedule.
+            const bool hl = st.next.found_today &&
+                            r == st.next.route_index &&
+                            d.minute == st.next.minute;
+            if (hl) {
+                c.FillRect(x - 4, y - 2, kColW, kRowH - 1, S_YELLOW);
+            }
+            int cursor = x;
+            c.Text(cursor, y, time_str, 1, S_BLACK);
+            cursor += c.TextWidth(time_str, 1) + 6;
+            if (d.code[0] != '\0') {
+                c.Text(cursor, y, d.code, 1, S_BLACK);
+                cursor += c.TextWidth(d.code, 1) + 4;
+            }
+            if (d.flags != 0) {
+                c.Text(cursor, y, "*", 1, S_RED);
+            }
         }
-        int cursor = x;
-        c.Text(cursor, y, time_str, 1, S_BLACK);
-        cursor += c.TextWidth(time_str, 1) + 6;
-        if (d.code[0] != '\0') {
-            c.Text(cursor, y, d.code, 1, S_BLACK);
-            cursor += c.TextWidth(d.code, 1) + 4;
-        }
-        if (d.flags != 0) {
-            c.Text(cursor, y, "*", 1, S_RED);
+        if (n == 0) {
+            c.Text(x, kGridY + kRowH, "NO MORE TODAY", 1, S_BLACK);
         }
     }
 }
@@ -227,8 +250,8 @@ void ColorCanvas::Pixel(int x, int y, uint8_t code) {
     }
     uint8_t& byte = px_[static_cast<size_t>(y) * kStride + x / 4];
     const uint8_t shift = static_cast<uint8_t>(6 - 2 * (x % 4));
-    byte = static_cast<uint8_t>((byte & ~(0x03u << shift)) |
-                                ((code & 3) << shift));
+    byte = static_cast<uint8_t>(((byte & ~(0x03u << shift)) |
+                                ((code & 3) << shift)));
 }
 
 void ColorCanvas::FillRect(int x, int y, int width, int height,

@@ -15,8 +15,14 @@ namespace {
 
 constexpr const char* kTag = "sched";
 
-ShuttleDeparture g_active[SCHEDULE_MAX];
-int g_count = 0;
+struct ActiveRoute {
+    char name[12];
+    ShuttleDeparture deps[SCHED_DEPS_MAX];
+    int count = 0;
+};
+
+ActiveRoute g_routes[SCHED_ROUTES_MAX];
+int g_route_count = 0;
 bool g_remote = false;
 char g_effective[24] = "embedded";
 
@@ -37,6 +43,10 @@ uint8_t DaysMask(const char* s) {
         strcasecmp(s, "weekday") == 0) {
         return SCHED_DAYS_WEEKDAYS;
     }
+    if (strcasecmp(s, "weekends") == 0 || strcasecmp(s, "weekend") == 0 ||
+        strcasecmp(s, "sat-sun") == 0) {
+        return SCHED_DAYS_WEEKENDS;
+    }
     return SCHED_DAYS_ALL;
 }
 
@@ -48,22 +58,62 @@ bool ParseTime(const char* s, int* minute) {
     return true;
 }
 
-}  // namespace
-
-void ScheduleLoadEmbedded() {
-    g_count = 0;
-    for (const auto& d : kShuttleSchedule) {
-        if (g_count >= SCHEDULE_MAX) break;
-        g_active[g_count] = d;
-        g_count++;
-    }
-    std::sort(g_active, g_active + g_count,
+void SortRoute(ActiveRoute* r) {
+    std::sort(r->deps, r->deps + r->count,
               [](const ShuttleDeparture& a, const ShuttleDeparture& b) {
                   return a.minute < b.minute;
               });
+}
+
+// Parse one "departures" JSON array into out (unsorted), returns the count.
+int ParseDepartures(const cJSON* deps, ShuttleDeparture* out, int max) {
+    int n = 0;
+    const cJSON* item = cJSON_IsArray(deps) ? deps->child : nullptr;
+    for (; item != nullptr && n < max; item = item->next) {
+        const cJSON* t = cJSON_GetObjectItem(item, "time");
+        int minute = 0;
+        if (!cJSON_IsString(t) ||
+            !ParseTime(cJSON_GetStringValue(t), &minute)) {
+            continue;
+        }
+        const cJSON* d = cJSON_GetObjectItem(item, "days");
+        const cJSON* code = cJSON_GetObjectItem(item, "code");
+        const cJSON* special = cJSON_GetObjectItem(item, "special");
+        ShuttleDeparture& e = out[n];
+        e.minute = minute;
+        e.days = DaysMask(
+            cJSON_IsString(d) ? cJSON_GetStringValue(d) : nullptr);
+        e.flags = cJSON_IsTrue(special) ? SCHED_FLAG_SPECIAL : 0;
+        snprintf(e.code, sizeof(e.code), "%.7s",
+                 cJSON_IsString(code) ? cJSON_GetStringValue(code) : "");
+        n++;
+    }
+    return n;
+}
+
+// tm_wday (0=Sun .. 6=Sat) -> day bitmask bit (bit0=Mon .. bit6=Sun).
+inline uint8_t DayMaskOfWday(int wday) {
+    const int bit = (wday + 6) % 7;
+    return static_cast<uint8_t>(1u << bit);
+}
+
+}  // namespace
+
+void ScheduleLoadEmbedded() {
+    g_route_count = 0;
+    for (int r = 0; r < kShuttleRouteCount && r < SCHED_ROUTES_MAX; r++) {
+        ActiveRoute& dst = g_routes[g_route_count];
+        snprintf(dst.name, sizeof(dst.name), "%.11s", kShuttleRoutes[r].name);
+        const int n =
+            std::min<int>(kShuttleRoutes[r].count, SCHED_DEPS_MAX);
+        memcpy(dst.deps, kShuttleRoutes[r].deps, sizeof(ShuttleDeparture) * n);
+        dst.count = n;
+        SortRoute(&dst);
+        ESP_LOGI(kTag, "route %s: %d departures", dst.name, dst.count);
+        g_route_count++;
+    }
     g_remote = false;
     snprintf(g_effective, sizeof(g_effective), "embedded");
-    ESP_LOGI(kTag, "embedded schedule loaded: %d departures", g_count);
 }
 
 esp_err_t ScheduleFetchRemote(const char* url) {
@@ -95,55 +145,63 @@ esp_err_t ScheduleFetchRemote(const char* url) {
             if (root == nullptr) {
                 ESP_LOGW(kTag, "schedule JSON parse failed");
             } else {
-                ShuttleDeparture parsed[SCHEDULE_MAX];
-                int n = 0;
-                const cJSON* deps = cJSON_GetObjectItem(root, "departures");
-                const cJSON* item = cJSON_IsArray(deps) ? deps->child : nullptr;
-                for (; item != nullptr && n < SCHEDULE_MAX;
-                     item = item->next) {
-                    const cJSON* t = cJSON_GetObjectItem(item, "time");
-                    int minute = 0;
-                    if (!cJSON_IsString(t) || !ParseTime(cJSON_GetStringValue(t), &minute)) {
-                        continue;
-                    }
-                    const cJSON* d = cJSON_GetObjectItem(item, "days");
-                    const cJSON* code = cJSON_GetObjectItem(item, "code");
-                    const cJSON* special = cJSON_GetObjectItem(item, "special");
-                    ShuttleDeparture& e = parsed[n];
-                    e.minute = minute;
-                    e.days = DaysMask(cJSON_IsString(d) ? cJSON_GetStringValue(d) : nullptr);
-                    e.flags = (cJSON_IsTrue(special)) ? SCHED_FLAG_SPECIAL : 0;
-                    snprintf(e.code, sizeof(e.code), "%.7s",
-                             cJSON_IsString(code) ? cJSON_GetStringValue(code) : "");
-                    n++;
-                }
-                cJSON_Delete(root);
-                if (n > 0) {
-                    std::sort(parsed, parsed + n,
-                              [](const ShuttleDeparture& a,
-                                 const ShuttleDeparture& b) {
-                                  return a.minute < b.minute;
-                              });
-                    memcpy(g_active, parsed, sizeof(ShuttleDeparture) * n);
-                    g_count = n;
-                    g_remote = true;
-                    const cJSON* eff = nullptr;  // re-parse for the label only
-                    cJSON* root2 = cJSON_Parse(body.c_str());
-                    if (root2 != nullptr) {
-                        eff = cJSON_GetObjectItem(root2, "effective");
-                        if (cJSON_IsString(eff)) {
-                            snprintf(g_effective, sizeof(g_effective), "%.23s",
-                                     cJSON_GetStringValue(eff));
+                // Parse into a staging area; swap in only on success.
+                ActiveRoute staged[SCHED_ROUTES_MAX];
+                int staged_count = 0;
+                const cJSON* routes = cJSON_GetObjectItem(root, "routes");
+                if (cJSON_IsArray(routes)) {
+                    const cJSON* item = routes->child;
+                    for (; item != nullptr && staged_count < SCHED_ROUTES_MAX;
+                         item = item->next) {
+                        ActiveRoute& dst = staged[staged_count];
+                        const cJSON* name =
+                            cJSON_GetObjectItem(item, "name");
+                        snprintf(dst.name, sizeof(dst.name), "%.11s",
+                                 cJSON_IsString(name)
+                                     ? cJSON_GetStringValue(name)
+                                     : "ROUTE");
+                        dst.count = ParseDepartures(
+                            cJSON_GetObjectItem(item, "departures"), dst.deps,
+                            SCHED_DEPS_MAX);
+                        if (dst.count > 0) {
+                            SortRoute(&dst);
+                            staged_count++;
                         }
-                        cJSON_Delete(root2);
                     }
-                    if (eff == nullptr) {
+                } else {
+                    // Legacy single-route shape -> route "MACAU".
+                    ActiveRoute& dst = staged[0];
+                    snprintf(dst.name, sizeof(dst.name), "MACAU");
+                    dst.count = ParseDepartures(
+                        cJSON_GetObjectItem(root, "departures"), dst.deps,
+                        SCHED_DEPS_MAX);
+                    if (dst.count > 0) {
+                        SortRoute(&dst);
+                        staged_count = 1;
+                    }
+                }
+                if (staged_count > 0) {
+                    memcpy(g_routes, staged,
+                           sizeof(ActiveRoute) * staged_count);
+                    g_route_count = staged_count;
+                    g_remote = true;
+                    const cJSON* eff =
+                        cJSON_GetObjectItem(root, "effective");
+                    if (cJSON_IsString(eff)) {
+                        snprintf(g_effective, sizeof(g_effective), "%.23s",
+                                 cJSON_GetStringValue(eff));
+                    } else {
                         snprintf(g_effective, sizeof(g_effective), "remote");
                     }
-                    ESP_LOGI(kTag, "remote schedule applied: %d departures (%s)",
-                             n, g_effective);
+                    ESP_LOGI(kTag,
+                             "remote schedule applied: %d route(s), latest "
+                             "effective %s",
+                             staged_count, g_effective);
                     result = ESP_OK;
+                } else {
+                    ESP_LOGW(kTag, "schedule JSON had no usable routes");
                 }
+                cJSON_Delete(root);
             }
         }
     } else {
@@ -161,52 +219,101 @@ const char* ScheduleEffective() {
     return g_effective;
 }
 
-const ShuttleDeparture* ScheduleAll(int* count) {
-    if (count != nullptr) *count = g_count;
-    return g_active;
+int ScheduleRouteCount() {
+    return g_route_count;
+}
+
+const char* ScheduleRouteName(int route_index) {
+    if (route_index < 0 || route_index >= g_route_count) return "";
+    return g_routes[route_index].name;
+}
+
+const ShuttleDeparture* ScheduleRouteAll(int route_index, int* count) {
+    if (route_index < 0 || route_index >= g_route_count) {
+        if (count != nullptr) *count = 0;
+        return nullptr;
+    }
+    if (count != nullptr) *count = g_routes[route_index].count;
+    return g_routes[route_index].deps;
 }
 
 void ScheduleComputeNext(const struct tm* now, ScheduleNext* out) {
     if (now == nullptr || out == nullptr) return;
     std::memset(out, 0, sizeof(*out));
+    out->route_index = -1;
     out->index = -1;
+    out->then_route_index = -1;
     out->then_minute = -1;
-    if (g_count == 0) return;
+    out->future_route_index = -1;
+    if (g_route_count == 0) return;
 
     const int now_min = now->tm_hour * 60 + now->tm_min;
-    // tm_wday: 0=Sun .. 6=Sat -> bit0=Mon .. bit6=Sun
-    const int today_bit = (now->tm_wday + 6) % 7;
-    const uint8_t today_mask = static_cast<uint8_t>(1u << today_bit);
+    const uint8_t today_mask = DayMaskOfWday(now->tm_wday);
 
-    for (int i = 0; i < g_count; i++) {
-        const ShuttleDeparture& d = g_active[i];
-        if (!(d.days & today_mask)) continue;
-        if (d.minute < now_min) continue;  // already gone (equality = leaving now)
-        if (!out->found_today) {
-            out->found_today = true;
-            out->index = i;
-            out->minute = d.minute;
-            out->minutes_until = d.minute - now_min;
-        } else if (out->then_minute < 0) {
-            out->then_minute = d.minute;
-            break;
+    // Overall next + second across ALL routes (earliest minute wins).
+    for (int r = 0; r < g_route_count; r++) {
+        for (int i = 0; i < g_routes[r].count; i++) {
+            const ShuttleDeparture& d = g_routes[r].deps[i];
+            if (!(d.days & today_mask)) continue;
+            if (d.minute < now_min) continue;  // already gone (equality = leaving now)
+            if (!out->found_today || d.minute < out->minute) {
+                // Demote the previous best to "then".
+                if (out->found_today) {
+                    out->then_minute = out->minute;
+                    out->then_route_index = out->route_index;
+                }
+                out->found_today = true;
+                out->route_index = r;
+                out->index = i;
+                out->minute = d.minute;
+                out->minutes_until = d.minute - now_min;
+            } else if (out->then_minute < 0 || d.minute <= out->then_minute) {
+                out->then_minute = d.minute;
+                out->then_route_index = r;
+            }
         }
     }
     if (out->found_today) return;
 
-    // Nothing left today: first service on a future day (scan up to 7 days).
+    // Nothing left today: earliest first-service across all routes on a
+    // future day (scan up to 7 days ahead; earliest day wins).
+    const int today_bit = (now->tm_wday + 6) % 7;
     for (int ahead = 1; ahead <= 7; ahead++) {
-        const int bit = (today_bit + ahead) % 7;
-        const uint8_t mask = static_cast<uint8_t>(1u << bit);
-        for (int i = 0; i < g_count; i++) {
-            if (g_active[i].days & mask) {
-                out->found_future = true;
-                out->days_ahead = ahead;
-                out->future_minute = g_active[i].minute;
-                return;
+        const uint8_t mask =
+            static_cast<uint8_t>(1u << ((today_bit + ahead) % 7));
+        for (int r = 0; r < g_route_count; r++) {
+            for (int i = 0; i < g_routes[r].count; i++) {
+                const ShuttleDeparture& d = g_routes[r].deps[i];
+                if (!(d.days & mask)) continue;
+                if (!out->found_future || d.minute < out->future_minute) {
+                    out->found_future = true;
+                    out->days_ahead = ahead;
+                    out->future_minute = d.minute;
+                    out->future_route_index = r;
+                }
+                break;  // deps are sorted: first match is the route's earliest
             }
         }
+        if (out->found_future) break;
     }
+}
+
+void ScheduleComputeUpcoming(int route_index, const struct tm* now,
+                             ShuttleDeparture* out, int max, int* count) {
+    if (count != nullptr) *count = 0;
+    if (now == nullptr || out == nullptr || max <= 0) return;
+    if (route_index < 0 || route_index >= g_route_count) return;
+    const ActiveRoute& r = g_routes[route_index];
+    const int now_min = now->tm_hour * 60 + now->tm_min;
+    const uint8_t today_mask = DayMaskOfWday(now->tm_wday);
+    int n = 0;
+    for (int i = 0; i < r.count && n < max; i++) {
+        const ShuttleDeparture& d = r.deps[i];
+        if (!(d.days & today_mask)) continue;
+        if (d.minute < now_min) continue;
+        out[n++] = d;
+    }
+    if (count != nullptr) *count = n;
 }
 
 void ScheduleMinuteString(int minute, char* out, size_t cap) {

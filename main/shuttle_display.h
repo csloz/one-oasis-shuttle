@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <time.h>
 
 #include "esp_err.h"
 #include "shuttle_power.h"
@@ -54,6 +55,7 @@ struct BoardState {
     bool time_valid = false;
     char time_str[12] = "--:--";  // "09:42"
     char date_str[20] = "";       // "Sat 19 Dec"
+    struct tm now = {};           // local time the schedule math used
     ScheduleNext next;
     char ip[24] = "";
     bool wifi = false;

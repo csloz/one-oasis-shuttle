@@ -1,8 +1,9 @@
 // One Oasis shuttle display — main application.
 //
-// NOTE4C 4-color board: paints the Macau-route timetable with a next-bus
-// banner, repaints every refresh_min (default 10) with the current time,
-// SNTP clock, Wi-Fi STA + setup AP, web portal, GitHub-release OTA.
+// NOTE4C 4-color board: paints all three shuttle timetables (Macau /
+// Taipa / Cotai) with an overall next-bus banner, repaints every
+// refresh_min (default 10) with the current time, SNTP clock, Wi-Fi STA +
+// setup AP, web portal, GitHub-release OTA.
 
 #include <cstdio>
 #include <cstdlib>
@@ -74,6 +75,7 @@ void FillBoard(BoardState* st) {
         std::strftime(st->time_str, sizeof(st->time_str), "%H:%M", &local);
         std::strftime(st->date_str, sizeof(st->date_str), "%a %d %b", &local);
     }
+    st->now = local;  // schedule math (banner + per-route columns) uses this
     ScheduleComputeNext(&local, &st->next);
     ShuttlePowerRead(&st->pwr);
     std::snprintf(st->updated_str, sizeof(st->updated_str), "%.7s", g_updated);

@@ -1,12 +1,13 @@
 # One Oasis Shuttle (NOTE4C)
 
-4-colour e-paper departures board for the **One Oasis ↔ Macau shuttle**
-(routes M1/M2, clubhouse service), for the ZECTRIX **NOTE4C** devkit
+4-colour e-paper departures board for the **One Oasis shuttle services**
+(Macau M1/M2, Taipa and Cotai routes), for the ZECTRIX **NOTE4C** devkit
 (ESP32-S3 N16R8, 400×300 BWRY e-paper — black/white/yellow/red).
 
-Shows the full departure timetable from One Oasis with a **next-bus
-banner** (time + countdown + the service after it), live clock, battery and
-network status. Repaints every 10 minutes (configurable 1–120).
+Shows the upcoming departures of **all three routes** — one column per
+route — with an **overall next-bus banner** (time + route + countdown +
+the service after it), live clock, battery and network status. Repaints
+every 10 minutes (configurable 1–120).
 
 ## Screenshots
 
@@ -19,14 +20,18 @@ captures: `http://<board-ip>/snapshot`.*
 
 ## Display layout
 
-- **Yellow banner** — `NEXT FROM ONE OASIS`, the next departure big,
-  `IN n MIN` / `BOARDING NOW`, and `THEN hh:mm`. After the last service:
-  `FIRST hh:mm TOMORROW`. One-way specials carry a red `*`.
-- **Black header** — route label + live clock/date (SNTP, UTC+8 default).
-- **Timetable grid** — all daily departures 07:15–21:30 with service codes
-  (MS-x / CS-5); the next bus is highlighted yellow.
-- **Red footnote** — specials warning; status strip: IP, battery %, last
-  update time, firmware version.
+- **Yellow banner** — `NEXT FROM ONE OASIS`, the next departure big with
+  its **route name**, `IN n MIN` / `BOARDING NOW`, and `THEN hh:mm ROUTE`.
+  After the last service: `FIRST hh:mm ROUTE TOMORROW`. One-way specials
+  carry a red `*`.
+- **Black header** — `ALL ROUTES FROM ONE OASIS` + live clock/date (SNTP,
+  UTC+8 default).
+- **Three columns** — MACAU / TAIPA / COTAI, each with a yellow route-name
+  header and that route's **remaining departures today** (up to 8, with
+  service codes MS-x / CS-x); the overall next bus is highlighted yellow.
+  A route with nothing left shows `NO MORE TODAY`.
+- **Red footnote** — Macau one-way specials warning; status strip: IP,
+  battery %, last update time, firmware version.
 
 A 4-colour full refresh takes ~15 s and ends in deep sleep (image
 retained); the board sleeps between repaints. It boots **straight into
@@ -35,26 +40,42 @@ information after a single refresh.
 
 ## Timetable data
 
-Built-in schedule: clubhouse board **effective 2026-09-01**
-(`main/schedule_data.h` — edit by hand when the board changes).
+Built-in schedules (`main/schedule_data.h` — edit by hand when a board
+changes):
+
+| Route | Departures | Source |
+|-------|-----------|--------|
+| MACAU | 27, 07:15–21:30 | clubhouse board, **effective 2026-09-01** |
+| TAIPA | 13, 07:45–19:00 (10:00 weekends only) | circular OOBML-N1952/2026 (Mar 2026, stated valid to 2026-12-31) |
+| COTAI | 19, 07:30–21:30 (CS-1…CS-5 marked) | same March circular |
+
+Taipa 15:15 / 17:05 / 19:00 are OCR-uncertain — verify at the clubhouse.
+Per the circular, **all routes suspend** on: 04-03, 01-05, 19-06, 01-10,
+02-10, 02-11, 08-12, 22-12, 24-12, 25-12 (2026) — holidays are not
+modelled in firmware.
 
 Optional remote override (Settings → *Schedule JSON URL*), fetched on every
-repaint; the built-in table is kept if the fetch fails:
+repaint; the built-in tables are kept if the fetch fails:
 
 ```json
 {
   "effective": "2026-09-01",
-  "departures": [
-    {"time": "07:15", "days": "daily",  "code": "MS-1", "special": true},
-    {"time": "07:20", "days": "mon-fri", "code": "MS-2", "special": true},
-    {"time": "10:15", "days": "daily"}
+  "routes": [
+    {"name": "MACAU",
+     "departures": [
+       {"time": "07:15", "days": "daily",   "code": "MS-1", "special": true},
+       {"time": "07:20", "days": "mon-fri", "code": "MS-2", "special": true}
+     ]},
+    {"name": "TAIPA", "departures": [{"time": "07:45", "days": "weekends"}]}
   ]
 }
 ```
 
-`days`: `daily`/`all` or `mon-fri`/`weekdays`. Macau public holidays are
-not modelled (the 07:20 special is weekdays-excluding-holidays on the
-board; it may still run on holidays).
+`days`: `daily`/`all`, `mon-fri`/`weekdays`, or `weekends`/`sat-sun`.
+The legacy single-route shape (`{"effective":…,"departures":[…]}`) still
+works and becomes route "MACAU". Macau public holidays are not modelled
+(the 07:20 special is weekdays-excluding-holidays on the board; it may
+still run on holidays).
 
 ## First flash (manual)
 
@@ -116,6 +137,7 @@ env -u PYTHONPATH -u PYTHONHOME bash -c 'source idf-env.sh && idf.py build'
 
 ## Credits
 
-- Timetable: One Oasis clubhouse board photo, effective 2026-09-01.
-  Clubhouse: (853) 2838 9333 · info@oneoasis.com.mo
+- Timetables: One Oasis clubhouse board photo (Macau route, effective
+  2026-09-01) + building-management circular OOBML-N1952/2026 (Taipa &
+  Cotai routes). Clubhouse: (853) 2838 9333 · info@oneoasis.com.mo
 - App/OTA pattern: note4-bus (github.com/csloz/macau-bus-note4).

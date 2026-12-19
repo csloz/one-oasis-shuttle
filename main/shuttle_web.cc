@@ -279,11 +279,12 @@ std::string NextBusText() {
     ScheduleNext next;
     ScheduleComputeNext(&local, &next);
     if (next.found_today) {
-        char buf[40];
+        char buf[48];
         char minute_str[12];
         ScheduleMinuteString(next.minute, minute_str, sizeof(minute_str));
-        std::snprintf(buf, sizeof(buf), "%s (in %d min)", minute_str,
-                      next.minutes_until);
+        const char* rname = ScheduleRouteName(next.route_index);
+        std::snprintf(buf, sizeof(buf), "%s %s (in %d min)", minute_str,
+                      rname, next.minutes_until);
         return buf;
     }
     if (next.found_future) {
@@ -398,9 +399,9 @@ std::string PageHtml(bool saved) {
             "</td></tr>"
             "<tr><td>Updates</td><td><a href=/firmware>Firmware update</a>"
             "</td></tr>"
-            "<tr><td>Data</td><td>One Oasis shuttle Macau route (M1/M2), "
-            "clubhouse board effective 2026-09-01; refreshes every "
-            + std::to_string(g_cfg->refresh_min) + " min</td></tr>"
+            "<tr><td>Data</td><td>One Oasis shuttles: Macau (board eff. "
+            "2026-09-01), Taipa &amp; Cotai (Mar 2026 circular); refreshes "
+            "every " + std::to_string(g_cfg->refresh_min) + " min</td></tr>"
             "</table></div>";
     html += "</div></body></html>";
     return html;
@@ -495,19 +496,23 @@ esp_err_t HandlerStatus(httpd_req_t* req) {
     ScheduleNext next;
     ScheduleComputeNext(&local, &next);
     char next_str[12] = "";
+    char route_str[12] = "";
     if (next.found_today) {
         ScheduleMinuteString(next.minute, next_str, sizeof(next_str));
+        std::snprintf(route_str, sizeof(route_str), "%s",
+                      ScheduleRouteName(next.route_index));
     }
-    char body[384];
+    char body[512];
     std::snprintf(body, sizeof(body),
                   "{\"ip\":\"%s\",\"ap\":%s,\"time\":\"%02d:%02d\","
                   "\"battery_percent\":%d,\"charging\":%s,"
-                  "\"next_bus\":\"%s\",\"next_in_min\":%d,"
+                  "\"next_bus\":\"%s\",\"next_bus_route\":\"%s\","
+                  "\"next_in_min\":%d,"
                   "\"refresh_min\":%d,\"schedule\":\"%s\",\"remote\":%s,"
                   "\"version\":\"" SHUTTLE_VERSION "\"}",
                   ip, ShuttleWifiApActive() ? "true" : "false", local.tm_hour,
                   local.tm_min, pwr.valid ? pwr.percent : -1,
-                  pwr.charging ? "true" : "false", next_str,
+                  pwr.charging ? "true" : "false", next_str, route_str,
                   next.found_today ? next.minutes_until : -1,
                   g_cfg->refresh_min, ScheduleEffective(),
                   ScheduleRemoteActive() ? "true" : "false");
